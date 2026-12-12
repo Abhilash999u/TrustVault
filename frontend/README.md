@@ -1,3 +1,18 @@
-# TrustVault Frontend (Placeholder)
+# TrustVault Frontend
 
-The React + Vite + Tailwind CSS frontend will be initialized in a later milestone after the backend foundation and core security modules are in place.
+React 19 + Vite + Tailwind CSS v4 frontend for TrustVault.
+
+## Development
+
+```bash
+npm install
+npm run dev
+```
+
+The Vite dev server proxies `/auth`, `/documents`, and `/health` to `http://127.0.0.1:8000` so `HttpOnly` refresh cookies and `csrf_token` cookies operate same-origin cleanly.
+
+## Production Build
+
+```bash
+npm run build
+```

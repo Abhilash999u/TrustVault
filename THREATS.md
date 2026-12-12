@@ -1,14 +1,25 @@
 # Threat Model (TrustVault)
 
-> **Status:** Initial foundation only. Authentication, session management, and document-sharing controls are not yet implemented.
+> **Status:** Database foundation, user authentication, document management, and React frontend integration implemented.
 
-This document will track threats, trust boundaries, security assumptions, and mitigations incrementally as each module is built.
+This document tracks threats, trust boundaries, security assumptions, and mitigations across TrustVault.
 
-## Current Foundation Boundaries & Guardrails
+## Implemented Security Controls
 
-| Area | Current State | Security Invariant |
+| Area | Threat / Risk | Mitigation Implemented |
 | --- | --- | --- |
-| Configuration & Secrets | Loaded via environment variables (`app/config.py`) | Never commit `.env` files or hardcode database credentials. |
-| Database Connection | Optional SQLAlchemy PostgreSQL engine (`app/database.py`) | Connection strings use `SecretStr` and are never exposed in logs or `/health` responses. |
-| Document Storage | Not implemented yet | Uploaded files must never be placed in a publicly served directory. |
-| Security Package | `app/security/` is an empty placeholder | No authentication, authorization, or session protection exists yet. |
+| Configuration & Secrets | Leaked database credentials or weak hardcoded JWT signing keys | Loaded via `pydantic-settings` (`SecretStr`) from `.env`; `.gitignore` excludes `.env`; `JWT_SECRET_KEY` requires 32+ chars with no hardcoded fallback. |
+| Password Storage | Offline cracking if database is breached | Passwords are hashed with **Argon2id** (`argon2-cffi`, `Type.ID`). Registration and password reset also enforce 12+ character strong-password rules on both backend and frontend. Password hashes are never returned by API schemas. |
+| Password Recovery & Reset Abuse | Email enumeration, reset-token leakage, replay, host-header poisoning, SMTP MITM, or brute force | `POST /auth/forgot-password` enforces per-IP and per-email sliding-window rate limits, matches baseline hashing work on unknown accounts, queues configured SMTP sends via `BackgroundTasks`, and always returns a generic response. Reset tokens (`secrets.token_urlsafe(48)`) are stored strictly as SHA-256 hashes in `password_reset_tokens`, expire in 15 minutes, are consumed atomically via `SELECT ... FOR UPDATE`, invalidate prior unused tokens, and build links exclusively from configured `FRONTEND_BASE_URL`. SMTP STARTTLS/SSL enforces `ssl.create_default_context()` certificate verification. Completing a reset increments `User.token_version` (invalidating issued JWTs) and revokes all active `refresh_tokens`. If SMTP is unconfigured, requests fail safely without leaking tokens. |
+| User Enumeration | Probing which emails exist via error messages or timing | Login returns generic `"Invalid email or password."` and runs a dummy Argon2id check when the email does not exist. |
+| Duplicate Accounts | Bypassing uniqueness via uppercase/lowercase tricks | Registration checks `func.lower(email)` and `func.lower(username)` and handles race conditions with `IntegrityError` -> `409 Conflict`. |
+| Access Token Theft & Reset Revocation | XSS reading tokens or stolen JWT surviving password reset | Short-lived 15-minute `HS256` JWTs stay in React memory only (never `localStorage`/`sessionStorage`) and include `tv` (`User.token_version`). Password reset increments `token_version`, invalidating previously issued access tokens immediately. |
+| Authentication & Recovery Abuse | Credential stuffing, registration spam, or reset flooding behind proxies | Sliding-window rate limiting on `/auth/login`, `/auth/register`, `/auth/forgot-password`, and `/auth/reset-password` with optional Redis (`REDIS_URL`) for multi-worker setups and strict `TRUSTED_PROXY_IPS` CIDR validation before honoring `X-Forwarded-For`. |
+| Refresh Token Theft | XSS stealing refresh tokens or DB dump exposing raw tokens | High-entropy refresh tokens (`secrets.token_urlsafe(48)`) are delivered only in `HttpOnly`, `Secure`, `SameSite=Lax`, `Path=/auth` cookies, and stored only as `SHA-256` hashes in `refresh_tokens`. |
+| Refresh Token Reuse | Replay of an already-rotated refresh token | Rotation executes atomically in a transaction (`SELECT ... FOR UPDATE`); presenting a revoked token revokes all active tokens for that user. |
+| CSRF | Malicious third-party site triggering `/auth/refresh` or `/auth/logout` | Double-submit `csrf_token` cookie + `X-CSRF-Token` header verified with `secrets.compare_digest`, paired with `SameSite=Lax` and explicit `CORS_ORIGINS`. |
+| Unauthorized Document Access (IDOR) | Guessing document UUIDs to view, download, edit, share, or delete | Every `/documents/*` endpoint verifies `owner_id == current_user.id` or an explicit `DocumentPermission` row (`view` vs `edit`), rejecting unauthorized access with `403`. |
+| Path Traversal & Public Storage | Writing/reading outside storage or serving uploads as static web files | `PRIVATE_STORAGE_DIR` is validated to stay outside `frontend/`; filenames are sanitized; disk files use server-generated UUID names; `resolve_safe_storage_path` verifies `.is_relative_to(storage_root)`. API responses never expose `file_path` or `stored_filename`. |
+| Malicious Uploads & MIME Spoofing | Uploading executables/HTML/SVG or oversized payloads | Streaming chunk limit (`MAX_UPLOAD_SIZE_BYTES`, default 10 MB), extension allowlist (`.pdf`, `.txt`, `.md`, `.csv`, `.json`, `.png`, `.jpg`, `.jpeg`, `.webp`, `.docx`, `.xlsx`), and leading magic-byte / UTF-8 validation. Downloads include `Content-Disposition: attachment` and `X-Content-Type-Options: nosniff`. |
+| Audit Log Tampering & Leakage | Users modifying, deleting, or truncating audit logs or reading other users' private activity/filenames | `audit_logs` is strictly append-only across API (`GET /audit-logs`), ORM (`before_update`/`before_delete`), and PostgreSQL triggers (`trg_audit_logs_append_only` blocking `UPDATE`/`DELETE` while permitting `ON DELETE SET NULL`, plus `trg_audit_logs_prevent_truncate` blocking `TRUNCATE`), reinforced by least-privilege production DB roles. Queries redact non-owner failed probes and recursively strip passwords, tokens, and file paths. |
+| Duplicate Detection Privacy & Concurrency | Cross-user data leaks, content-replace duplicates, or concurrent upload TOCTOU races | `documents.file_sha256` stores owner-scoped content digests (with streaming fallback for legacy rows); `POST /documents?allow_duplicate=false` and owner `PUT /documents/{id}/content?allow_duplicate=false` serialize duplicate checks with row locks (`FOR UPDATE`) and never leak duplicates to non-owner editors. |
