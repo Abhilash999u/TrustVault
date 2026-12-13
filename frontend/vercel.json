@@ -1,0 +1,32 @@
+{
+  "rewrites": [
+    {
+      "source": "/auth/:path*",
+      "destination": "https://trustvault-api-yzit.onrender.com/auth/:path*"
+    },
+    {
+      "source": "/documents",
+      "destination": "https://trustvault-api-yzit.onrender.com/documents"
+    },
+    {
+      "source": "/documents/:path*",
+      "destination": "https://trustvault-api-yzit.onrender.com/documents/:path*"
+    },
+    {
+      "source": "/audit-logs",
+      "destination": "https://trustvault-api-yzit.onrender.com/audit-logs"
+    },
+    {
+      "source": "/audit-logs/:path*",
+      "destination": "https://trustvault-api-yzit.onrender.com/audit-logs/:path*"
+    },
+    {
+      "source": "/health",
+      "destination": "https://trustvault-api-yzit.onrender.com/health"
+    },
+    {
+      "source": "/(.*)",
+      "destination": "/index.html"
+    }
+  ]
+}
