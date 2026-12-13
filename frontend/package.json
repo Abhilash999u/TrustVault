@@ -21,8 +21,5 @@
     "rollup": "npm:@rollup/wasm-node@^4.70.1",
     "tailwindcss": "^4.1.7",
     "vite": "^6.3.5"
-  },
-  "overrides": {
-    "rollup": "npm:@rollup/wasm-node@^4.40.0"
   }
 }
