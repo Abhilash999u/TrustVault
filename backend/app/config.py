@@ -3,9 +3,58 @@
 from functools import lru_cache
 from pathlib import Path
 from typing import Literal
+from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 
 from pydantic import Field, SecretStr, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
+
+
+_PSYCOPG_NORMALIZED_SCHEMES = {
+    "postgres",
+    "postgresql",
+    "postgresql+psycopg",
+    "postgresql+psycopg2",
+}
+
+
+def normalize_database_url(raw_url: str) -> str:
+    """Normalize PostgreSQL URLs to use psycopg 3 and ensure SSL on Neon hosts.
+
+    - Rewrites `postgres://`, `postgresql://`, and `postgresql+psycopg2://` to
+      `postgresql+psycopg://` so SQLAlchemy uses psycopg 3.
+    - Rewrites `postgresql+pg8000://` to `postgresql+psycopg://` when Neon or
+      explicit `sslmode` parameters are present (pg8000 rejects `sslmode`),
+      while preserving local `postgresql+pg8000://localhost...` compatibility.
+    - Automatically appends `sslmode=require` for `*.neon.tech` hosts if absent.
+    """
+    cleaned = raw_url.strip()
+    parsed = urlsplit(cleaned)
+    scheme = parsed.scheme.lower()
+    host = (parsed.hostname or "").lower()
+    query_items = parse_qsl(parsed.query, keep_blank_values=True)
+    query_keys = {k.lower() for k, _ in query_items}
+    is_neon = host == "neon.tech" or host.endswith(".neon.tech")
+
+    if scheme in _PSYCOPG_NORMALIZED_SCHEMES:
+        target_scheme = "postgresql+psycopg"
+    elif scheme == "postgresql+pg8000":
+        target_scheme = (
+            "postgresql+psycopg"
+            if ("sslmode" in query_keys or is_neon)
+            else "postgresql+pg8000"
+        )
+    else:
+        raise ValueError(
+            "DATABASE_URL must use a PostgreSQL dialect (e.g. postgresql://... or postgresql+psycopg://...)."
+        )
+
+    if is_neon and "sslmode" not in query_keys:
+        query_items.append(("sslmode", "require"))
+
+    normalized_query = urlencode(query_items)
+    return urlunsplit(
+        (target_scheme, parsed.netloc, parsed.path, normalized_query, parsed.fragment)
+    )
 
 
 BACKEND_DIR = Path(__file__).resolve().parents[1]
@@ -112,13 +161,10 @@ class Settings(BaseSettings):
     @field_validator("database_url")
     @classmethod
     def validate_postgres_scheme(cls, value: SecretStr | None) -> SecretStr | None:
-        """Ensure configured database URLs target PostgreSQL."""
+        """Ensure configured database URLs target PostgreSQL and normalize driver."""
         if value is not None:
-            raw_url = value.get_secret_value().strip()
-            if not raw_url.startswith("postgresql"):
-                raise ValueError(
-                    "DATABASE_URL must use a PostgreSQL dialect (e.g. postgresql+psycopg://...)."
-                )
+            normalized = normalize_database_url(value.get_secret_value())
+            return SecretStr(normalized)
         return value
 
     @field_validator("jwt_secret_key")

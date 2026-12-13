@@ -6,7 +6,7 @@ from sqlalchemy import Engine, create_engine, text
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import DeclarativeBase, Session, sessionmaker
 
-from app.config import get_settings
+from app.config import get_settings, normalize_database_url
 
 
 class Base(DeclarativeBase):
@@ -22,10 +22,12 @@ def create_db_engine(database_url: str | None = None) -> Engine | None:
         settings = get_settings()
         if settings.database_url is None:
             return None
-        database_url = settings.database_url.get_secret_value()
+        resolved_url = normalize_database_url(settings.database_url.get_secret_value())
+    else:
+        resolved_url = normalize_database_url(database_url)
 
     return create_engine(
-        database_url,
+        resolved_url,
         pool_pre_ping=True,
         pool_recycle=300,
     )
